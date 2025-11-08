@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Annotated, List, TYPE_CHECKING
 
 from langchain_community.vectorstores import Qdrant
+from langchain_community.document_loaders import PyMuPDFLoader
 from langchain_core.documents import Document
 
 if TYPE_CHECKING:
@@ -57,14 +58,24 @@ def _build_retriever(
     Returns:
         Retriever instance
     """
-    # Load CSV files from data directory
+    # Load CSV and PDF files from data directory
     documents = []
     try:
         for file in os.listdir(data_dir):
+            file_path = os.path.join(data_dir, file)
             if file.endswith(".csv"):
-                with open(os.path.join(data_dir, file), "r") as f:
+                with open(file_path, "r") as f:
                     documents.append(Document(page_content=f.read(), metadata={"source": file}))
-    except Exception:
+            elif file.endswith(".pdf"):
+                # Load PDF using PyMuPDFLoader
+                loader = PyMuPDFLoader(file_path)
+                pdf_docs = loader.load()
+                # Add source metadata to each document
+                for doc in pdf_docs:
+                    doc.metadata["source"] = file
+                documents.extend(pdf_docs)
+    except Exception as e:
+        print(f"Warning: Error loading documents from {data_dir}: {e}")
         documents = []
 
     # Split documents
@@ -181,8 +192,8 @@ def retrieve_information(
         return result["response"]
     return result
 
-def retrieve_information_with_rag(query: str) -> str:
+def retrieve_information_with_rag(query: str) -> _RAGState:
     """Retrieve information using the RAG graph."""
     graph = _get_rag_graph()
     result = graph.invoke({"question": query})
-    return result["response"]
+    return result

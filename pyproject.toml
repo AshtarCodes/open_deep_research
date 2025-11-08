@@ -22,6 +22,7 @@ dependencies = [
     "python-dotenv==1.0.1",
     "langchain-core>=0.3.72",
     "qdrant-client>=1.15.1",
+    "pymupdf>=1.26.5",
 ]
 
 [project.optional-dependencies]
