@@ -19,7 +19,7 @@ from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.tools import tool
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from langchain_together import ChatTogether, TogetherEmbeddings
+# from langchain_together import ChatTogether, TogetherEmbeddings
 from langgraph.graph import START, StateGraph
 from typing_extensions import TypedDict
 
@@ -40,7 +40,7 @@ def _build_rag_graph(data_dir: str, configurable: Configuration) -> "CompiledGra
     Steps:
     1) Load CSV files from `data_dir` (best-effort).
     2) Split documents into chunks.
-    3) Create embeddings with Together AI and an in-memory Qdrant vector store retriever.
+    3) Create embeddings with embedding model and an in-memory Qdrant vector store retriever.
     4) Define a chat prompt and generation model.
     5) Wire a two-node graph: retrieve -> generate.
     """
@@ -58,7 +58,7 @@ def _build_rag_graph(data_dir: str, configurable: Configuration) -> "CompiledGra
     text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
     chunks = text_splitter.split_documents(documents) if documents else []
 
-    # Create embedding model using Together AI's BAAI/bge-large-en-v1.5 model
+    # Create embedding model
     embedding_model = get_embedding_model(configurable)
 
     # Embeddings and vector store (in-memory Qdrant)
@@ -76,8 +76,8 @@ def _build_rag_graph(data_dir: str, configurable: Configuration) -> "CompiledGra
     )
     chat_prompt = ChatPromptTemplate.from_messages([("human", human_template)])
     
-    # Create together client using ChatTogether
-    generator_llm = get_llm(configurable)
+    # Create generator LLM
+    generator_llm = get_llm(configurable, force_tool_calling=True)
 
     def retrieve(state: _RAGState) -> _RAGState:
         retrieved_docs = retriever.invoke(state["question"]) if retriever else []
