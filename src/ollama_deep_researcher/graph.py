@@ -249,7 +249,8 @@ def rag_search(state: SummaryState, config: RunnableConfig):
     # Retrieve documents
     rag_results = retrieve_information_with_rag(final_query)
     return {
-        "rag_research_results": [rag_results],
+        "rag_research_results": [rag_results.get("response", "")],
+        "sources_gathered": [format_rag_sources(rag_results.get("context", []))],
     }
 
 
@@ -479,8 +480,6 @@ builder = StateGraph(
 )
 builder.add_node("generate_query", generate_query)
 builder.add_node("execute_research", execute_research)
-builder.add_node("web_research", web_research)
-builder.add_node("rag_search", rag_search)
 builder.add_node("summarize_sources", summarize_sources)
 builder.add_node("reflect_on_summary", reflect_on_summary)
 builder.add_node("finalize_summary", finalize_summary)
