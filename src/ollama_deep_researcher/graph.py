@@ -18,7 +18,10 @@ from ollama_deep_researcher.utils import (
     searxng_search,
     strip_thinking_tokens,
     get_config_value,
+    format_rag_results_for_summary,
+    format_rag_sources,
 )
+from ollama_deep_researcher.rag import get_rag_retriever
 from ollama_deep_researcher.state import (
     SummaryState,
     SummaryStateInput,
@@ -224,15 +227,90 @@ def web_research(state: SummaryState, config: RunnableConfig):
     }
 
 
+def rag_search(state: SummaryState, config: RunnableConfig):
+    """LangGraph node that performs RAG search from local documents.
+
+    Retrieves relevant documents from the local document store using the search query
+    and formats the results for further processing.
+
+    Args:
+        state: Current graph state containing the search query
+        config: Configuration for the runnable, including RAG settings
+
+    Returns:
+        Dictionary with state update, including sources_gathered and rag_research_results
+    """
+    configurable = Configuration.from_runnable_config(config)
+
+    # Get retriever
+    retriever = get_rag_retriever(configurable)
+
+    # Retrieve documents
+    documents = retriever.invoke(state.search_query)
+
+    # Format results for summarization
+    formatted_rag_string = format_rag_results_for_summary(
+        documents, max_tokens_per_source=MAX_TOKENS_PER_SOURCE
+    )
+
+    # Format sources for citation
+    formatted_sources = format_rag_sources(documents)
+
+    return {
+        "sources_gathered": [formatted_sources],
+        "research_loop_count": state.research_loop_count,  # Don't increment (runs in parallel)
+        "rag_research_results": [formatted_rag_string],
+    }
+
+
+def execute_research(state: SummaryState, config: RunnableConfig):
+    """LangGraph orchestrator node that runs RAG and web research sequentially.
+
+    Runs RAG search first (if enabled), then web research, collecting results from both.
+
+    Args:
+        state: Current graph state containing the search query
+        config: Configuration for the runnable
+
+    Returns:
+        Dictionary with combined state updates from both research methods
+    """
+    configurable = Configuration.from_runnable_config(config)
+
+    # Initialize combined state update
+    combined_update = {
+        "research_loop_count": state.research_loop_count + 1,
+        "sources_gathered": [],
+        "web_research_results": [],
+        "rag_research_results": [],
+    }
+
+    # Run RAG search first if enabled
+    if configurable.rag_enabled:
+        rag_update = rag_search(state, config)
+        combined_update["sources_gathered"].extend(rag_update.get("sources_gathered", []))
+        combined_update["rag_research_results"].extend(rag_update.get("rag_research_results", []))
+
+    # Always run web research
+    web_update = web_research(state, config)
+    combined_update["sources_gathered"].extend(web_update.get("sources_gathered", []))
+    combined_update["web_research_results"].extend(web_update.get("web_research_results", []))
+
+    # Use the web research loop count (it increments)
+    combined_update["research_loop_count"] = web_update.get("research_loop_count", state.research_loop_count + 1)
+
+    return combined_update
+
+
 def summarize_sources(state: SummaryState, config: RunnableConfig):
-    """LangGraph node that summarizes web research results.
+    """LangGraph node that summarizes web research and RAG results.
 
     Uses an LLM to create or update a running summary based on the newest web research
-    results, integrating them with any existing summary.
+    and RAG results, integrating them with any existing summary.
 
     Args:
         state: Current graph state containing research topic, running summary,
-              and web research results
+              web research results, and RAG research results
         config: Configuration for the runnable, including LLM provider settings
 
     Returns:
@@ -242,19 +320,29 @@ def summarize_sources(state: SummaryState, config: RunnableConfig):
     # Existing summary
     existing_summary = state.running_summary
 
-    # Most recent web research
-    most_recent_web_research = state.web_research_results[-1]
+    # Get most recent research results
+    most_recent_web_research = state.web_research_results[-1] if state.web_research_results else ""
+    most_recent_rag_research = state.rag_research_results[-1] if state.rag_research_results else ""
+
+    # Build context string combining web and RAG results
+    context_parts = []
+    if most_recent_web_research:
+        context_parts.append(f"<Web Context>\n{most_recent_web_research}\n</Web Context>")
+    if most_recent_rag_research:
+        context_parts.append(f"<Document Context>\n{most_recent_rag_research}\n</Document Context>")
+    
+    new_context = "\n\n".join(context_parts) if context_parts else "No new context available."
 
     # Build the human message
     if existing_summary:
         human_message_content = (
             f"<Existing Summary> \n {existing_summary} \n <Existing Summary>\n\n"
-            f"<New Context> \n {most_recent_web_research} \n <New Context>"
+            f"<New Context> \n {new_context} \n <New Context>\n\n"
             f"Update the Existing Summary with the New Context on this topic: \n <User Input> \n {state.research_topic} \n <User Input>\n\n"
         )
     else:
         human_message_content = (
-            f"<Context> \n {most_recent_web_research} \n <Context>"
+            f"<Context> \n {new_context} \n <Context>\n\n"
             f"Create a Summary using the Context on this topic: \n <User Input> \n {state.research_topic} \n <User Input>\n\n"
         )
 
@@ -371,7 +459,7 @@ def finalize_summary(state: SummaryState):
 
 def route_research(
     state: SummaryState, config: RunnableConfig
-) -> Literal["finalize_summary", "web_research"]:
+) -> Literal["finalize_summary", "execute_research"]:
     """LangGraph routing function that determines the next step in the research flow.
 
     Controls the research loop by deciding whether to continue gathering information
@@ -382,12 +470,12 @@ def route_research(
         config: Configuration for the runnable, including max_web_research_loops setting
 
     Returns:
-        String literal indicating the next node to visit ("web_research" or "finalize_summary")
+        String literal indicating the next node to visit ("execute_research" or "finalize_summary")
     """
 
     configurable = Configuration.from_runnable_config(config)
     if state.research_loop_count <= configurable.max_web_research_loops:
-        return "web_research"
+        return "execute_research"
     else:
         return "finalize_summary"
 
@@ -400,15 +488,17 @@ builder = StateGraph(
     config_schema=Configuration,
 )
 builder.add_node("generate_query", generate_query)
+builder.add_node("execute_research", execute_research)
 builder.add_node("web_research", web_research)
+builder.add_node("rag_search", rag_search)
 builder.add_node("summarize_sources", summarize_sources)
 builder.add_node("reflect_on_summary", reflect_on_summary)
 builder.add_node("finalize_summary", finalize_summary)
 
 # Add edges
 builder.add_edge(START, "generate_query")
-builder.add_edge("generate_query", "web_research")
-builder.add_edge("web_research", "summarize_sources")
+builder.add_edge("generate_query", "execute_research")
+builder.add_edge("execute_research", "summarize_sources")
 builder.add_edge("summarize_sources", "reflect_on_summary")
 builder.add_conditional_edges("reflect_on_summary", route_research)
 builder.add_edge("finalize_summary", END)

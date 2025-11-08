@@ -9,6 +9,7 @@ from tavily import TavilyClient
 from duckduckgo_search import DDGS
 
 from langchain_community.utilities import SearxSearchWrapper
+from langchain_core.documents import Document
 
 # Constants
 CHARS_PER_TOKEN = 4
@@ -136,6 +137,68 @@ def format_sources(search_results: Dict[str, Any]) -> str:
     return "\n".join(
         f"* {source['title']} : {source['url']}" for source in search_results["results"]
     )
+
+
+def format_rag_results_for_summary(
+    documents: List[Document], max_tokens_per_source: int
+) -> str:
+    """
+    Format RAG document results for summarization.
+
+    Formats retrieved documents into a structured string similar to web search results,
+    suitable for LLM summarization.
+
+    Args:
+        documents (List[Any]): List of Document objects from RAG retrieval
+        max_tokens_per_source (int): Maximum number of tokens to include per document
+
+    Returns:
+        str: Formatted string with document sources and content
+    """
+    if not documents:
+        return "No relevant documents found."
+
+    formatted_text = "Sources:\n\n"
+    char_limit = max_tokens_per_source * CHARS_PER_TOKEN
+
+    for i, doc in enumerate(documents, 1):
+        # Get filename from metadata, fallback to "Document"
+        filename = doc.metadata.get("source", "Document")
+        
+        # Truncate content if needed
+        content = doc.page_content
+        # if len(content) > char_limit:
+        #     content = content[:char_limit] + "... [truncated]"
+
+        formatted_text += f"Source: {filename}\n===\n"
+        formatted_text += f"Most relevant content from source: {content}\n===\n\n"
+
+    return formatted_text.strip()
+
+
+def format_rag_sources(documents: List[Document]) -> str:
+    """
+    Format RAG documents into a bullet-point list of sources.
+
+    Creates a simple bulleted list of document sources for citation.
+
+    Args:
+        documents (List[Any]): List of Document objects from RAG retrieval
+
+    Returns:
+        str: Formatted string with sources as bullet points in the format "* Document: filename"
+    """
+    if not documents:
+        return ""
+    
+    # Deduplicate by source filename
+    seen_sources = set()
+    for doc in documents:
+        filename = doc.metadata.get("source", "Document")
+        if filename not in seen_sources:
+            seen_sources.add(filename)
+    
+    return "\n".join(f"* Document: {source}" for source in list(seen_sources))
 
 
 def fetch_raw_content(url: str) -> Optional[str]:

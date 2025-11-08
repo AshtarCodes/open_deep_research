@@ -1,4 +1,5 @@
-from langchain_ollama import ChatOllama
+from langchain_ollama import ChatOllama, OllamaEmbeddings
+from langchain_openai import OpenAIEmbeddings
 from ollama_deep_researcher.lmstudio import ChatLMStudio
 from ollama_deep_researcher.configuration import Configuration
 
@@ -55,14 +56,13 @@ def get_embedding_model(configurable: Configuration):
     model = getattr(configurable, "embedding_model", "mxbai-embed-large:latest")
 
     if configurable.llm_provider == "lmstudio":
-        return ChatLMStudio(
+        # LMStudio uses OpenAI-compatible API for embeddings
+        return OpenAIEmbeddings(
             base_url=configurable.lmstudio_base_url,
             model=model,
-            temperature=0,
         )
     else:  # Default to Ollama
-        return ChatOllama(
+        return OllamaEmbeddings(
             base_url=configurable.ollama_base_url,
             model=model,
-            temperature=0,
         )

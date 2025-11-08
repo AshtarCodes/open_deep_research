@@ -1,6 +1,7 @@
 import os
 from enum import Enum
-from pydantic import BaseModel, Field
+from pathlib import Path
+from pydantic import BaseModel, Field, model_validator
 from typing import Any, Optional, Literal
 
 from langchain_core.runnables import RunnableConfig
@@ -58,6 +59,36 @@ class Configuration(BaseModel):
         default=False,
         title="Use Tool Calling",
         description="Use tool calling instead of JSON mode for structured output",
+    )
+    rag_enabled: bool = Field(
+        default=False,
+        title="Enable RAG",
+        description="Enable RAG search from local documents",
+    )
+    rag_data_dir: str = Field(
+        default="data",
+        title="RAG Data Directory",
+        description="Directory containing documents for RAG search",
+    )
+    rag_chunk_size: int = Field(
+        default=1000,
+        title="RAG Chunk Size",
+        description="Size of text chunks for RAG document splitting",
+    )
+    rag_chunk_overlap: int = Field(
+        default=200,
+        title="RAG Chunk Overlap",
+        description="Overlap between text chunks for RAG document splitting",
+    )
+    rag_k: int = Field(
+        default=3,
+        title="RAG Retrieval Count",
+        description="Number of document chunks to retrieve for RAG search",
+    )
+    embedding_model: str = Field(
+        default="mxbai-embed-large:latest",
+        title="Embedding Model",
+        description="Name of the embedding model to use for RAG",
     )
 
     @classmethod

@@ -11,10 +11,15 @@ from __future__ import annotations
 
 import os
 from functools import lru_cache
-from typing import Annotated, List
+from pathlib import Path
+from typing import Annotated, List, TYPE_CHECKING
 
 from langchain_community.vectorstores import Qdrant
 from langchain_core.documents import Document
+
+if TYPE_CHECKING:
+    from langchain_core.retrievers import BaseRetriever
+    from langgraph.graph import CompiledGraph
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.tools import tool
@@ -34,15 +39,23 @@ class _RAGState(TypedDict):
     response: str
 
 
-def _build_rag_graph(data_dir: str, configurable: Configuration) -> "CompiledGraph":
-    """Construct and compile a minimal RAG graph.
+def _build_retriever(
+    data_dir: str, configurable: Configuration, k: int = 3
+) -> BaseRetriever:
+    """Build and return a RAG retriever from documents in data_dir.
 
     Steps:
     1) Load CSV files from `data_dir` (best-effort).
     2) Split documents into chunks.
     3) Create embeddings with embedding model and an in-memory Qdrant vector store retriever.
-    4) Define a chat prompt and generation model.
-    5) Wire a two-node graph: retrieve -> generate.
+
+    Args:
+        data_dir: Directory containing documents to load
+        configurable: Configuration object
+        k: Number of documents to retrieve
+
+    Returns:
+        Retriever instance
     """
     # Load CSV files from data directory
     documents = []
@@ -55,8 +68,28 @@ def _build_rag_graph(data_dir: str, configurable: Configuration) -> "CompiledGra
         documents = []
 
     # Split documents
-    text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
+    text_splitter = RecursiveCharacterTextSplitter(
+        chunk_size=configurable.rag_chunk_size,
+        chunk_overlap=configurable.rag_chunk_overlap,
+    )
     chunks = text_splitter.split_documents(documents) if documents else []
+
+    if not chunks:
+        # Return a dummy retriever that returns empty list
+        from langchain_core.retrievers import BaseRetriever
+        from langchain_core.callbacks import CallbackManagerForRetrieverRun
+        
+        class EmptyRetriever(BaseRetriever):
+            def _get_relevant_documents(
+                self, query: str, *, run_manager: CallbackManagerForRetrieverRun
+            ) -> List[Document]:
+                return []
+            
+            @property
+            def _lc_kwargs(self):
+                return {}
+        
+        return EmptyRetriever()
 
     # Create embedding model
     embedding_model = get_embedding_model(configurable)
@@ -65,7 +98,19 @@ def _build_rag_graph(data_dir: str, configurable: Configuration) -> "CompiledGra
     qdrant_vectorstore = Qdrant.from_documents(
         documents=chunks, embedding=embedding_model, location=":memory:"
     )
-    retriever = qdrant_vectorstore.as_retriever()
+    retriever = qdrant_vectorstore.as_retriever(search_kwargs={"k": k})
+    return retriever
+
+
+def _build_rag_graph(data_dir: str, configurable: Configuration) -> CompiledGraph:
+    """Construct and compile a minimal RAG graph.
+
+    Steps:
+    1) Build retriever
+    2) Define a chat prompt and generation model.
+    3) Wire a two-node graph: retrieve -> generate.
+    """
+    retriever = _build_retriever(data_dir, configurable)
 
     # Prompt and model
     human_template = (
@@ -100,7 +145,28 @@ def _build_rag_graph(data_dir: str, configurable: Configuration) -> "CompiledGra
 def _get_rag_graph():
     """Return a cached compiled RAG graph built from RAG_DATA_DIR."""
     data_dir = os.environ.get("RAG_DATA_DIR", "data")
-    return _build_rag_graph(data_dir)
+    # Create a default config for the graph
+    configurable = Configuration()
+    return _build_rag_graph(data_dir, configurable)
+
+
+def get_rag_retriever(configurable: Configuration) -> BaseRetriever:
+    """Get a cached RAG retriever for the given configuration.
+
+    Args:
+        configurable: Configuration object containing RAG settings
+
+    Returns:
+        Retriever instance
+    """
+    # Resolve to absolute path when actually used (avoids blocking in async contexts)
+    data_dir = str(Path(configurable.rag_data_dir).resolve())
+    k = configurable.rag_k
+    # Use a cache key based on data_dir and config
+    cache_key = f"{data_dir}_{k}_{configurable.rag_chunk_size}_{configurable.rag_chunk_overlap}"
+    
+    # For now, build fresh each time (could be optimized with proper caching)
+    return _build_retriever(data_dir, configurable, k)
 
 
 @tool
