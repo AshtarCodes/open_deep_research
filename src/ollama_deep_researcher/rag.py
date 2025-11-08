@@ -181,3 +181,8 @@ def retrieve_information(
         return result["response"]
     return result
 
+def retrieve_information_with_rag(query: str) -> str:
+    """Retrieve information using the RAG graph."""
+    graph = _get_rag_graph()
+    result = graph.invoke({"question": query})
+    return result["response"]

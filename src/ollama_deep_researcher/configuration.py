@@ -23,7 +23,7 @@ class Configuration(BaseModel):
         description="Number of research iterations to perform",
     )
     local_llm: str = Field(
-        default="llama3.2",
+        default=os.environ.get("LOCAL_LLM", "qwen2.5:14b"),
         title="LLM Model Name",
         description="Name of the LLM model to use",
     )
@@ -61,7 +61,7 @@ class Configuration(BaseModel):
         description="Use tool calling instead of JSON mode for structured output",
     )
     rag_enabled: bool = Field(
-        default=False,
+        default=True,
         title="Enable RAG",
         description="Enable RAG search from local documents",
     )

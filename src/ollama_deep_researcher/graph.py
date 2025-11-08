@@ -21,7 +21,7 @@ from ollama_deep_researcher.utils import (
     format_rag_results_for_summary,
     format_rag_sources,
 )
-from ollama_deep_researcher.rag import get_rag_retriever
+from ollama_deep_researcher.rag import get_rag_retriever, retrieve_information, retrieve_information_with_rag
 from ollama_deep_researcher.state import (
     SummaryState,
     SummaryStateInput,
@@ -243,23 +243,13 @@ def rag_search(state: SummaryState, config: RunnableConfig):
     configurable = Configuration.from_runnable_config(config)
 
     # Get retriever
-    retriever = get_rag_retriever(configurable)
+    # retriever = get_rag_retriever(configurable)
 
+    final_query = f"{state.research_topic} {state.search_query}"
     # Retrieve documents
-    documents = retriever.invoke(state.search_query)
-
-    # Format results for summarization
-    formatted_rag_string = format_rag_results_for_summary(
-        documents, max_tokens_per_source=MAX_TOKENS_PER_SOURCE
-    )
-
-    # Format sources for citation
-    formatted_sources = format_rag_sources(documents)
-
+    rag_results = retrieve_information_with_rag(final_query)
     return {
-        "sources_gathered": [formatted_sources],
-        "research_loop_count": state.research_loop_count,  # Don't increment (runs in parallel)
-        "rag_research_results": [formatted_rag_string],
+        "rag_research_results": [rag_results],
     }
 
 
