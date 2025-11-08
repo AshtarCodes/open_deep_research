@@ -6,7 +6,6 @@ from typing_extensions import Literal
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
-from langchain_ollama import ChatOllama
 from langgraph.graph import START, END, StateGraph
 
 from ollama_deep_researcher.configuration import Configuration, SearchAPI
@@ -35,7 +34,7 @@ from ollama_deep_researcher.prompts import (
     json_mode_reflection_instructions,
     tool_calling_reflection_instructions,
 )
-from ollama_deep_researcher.lmstudio import ChatLMStudio
+from ollama_deep_researcher.llm import get_llm
 
 # Constants
 MAX_TOKENS_PER_SOURCE = 1000
@@ -94,45 +93,6 @@ def generate_search_query_with_structured_output(
                 content = strip_thinking_tokens(content)
             return {"search_query": fallback_query}
 
-def get_llm(configurable: Configuration):
-    """Helper function to initialize LLM based on configuration.
-
-    Uses JSON mode if use_tool_calling is False, otherwise regular mode for tool calling.
-
-    Args:
-        configurable: Configuration object containing LLM settings
-
-    Returns:
-        Configured LLM instance
-    """
-    if configurable.llm_provider == "lmstudio":
-        if configurable.use_tool_calling:
-            return ChatLMStudio(
-                base_url=configurable.lmstudio_base_url,
-                model=configurable.local_llm,
-                temperature=0,
-            )
-        else:
-            return ChatLMStudio(
-                base_url=configurable.lmstudio_base_url,
-                model=configurable.local_llm,
-                temperature=0,
-                format="json",
-            )
-    else:  # Default to Ollama
-        if configurable.use_tool_calling:
-            return ChatOllama(
-                base_url=configurable.ollama_base_url,
-                model=configurable.local_llm,
-                temperature=0,
-            )
-        else:
-            return ChatOllama(
-                base_url=configurable.ollama_base_url,
-                model=configurable.local_llm,
-                temperature=0,
-                format="json",
-            )
 
 # Nodes
 def generate_query(state: SummaryState, config: RunnableConfig):
@@ -168,6 +128,8 @@ def generate_query(state: SummaryState, config: RunnableConfig):
         rationale: str = Field(
             description="Brief explanation of why this query is relevant"
         )
+
+    # add tool for generating a query for rag search
 
     messages = [
         SystemMessage(
@@ -300,18 +262,7 @@ def summarize_sources(state: SummaryState, config: RunnableConfig):
     configurable = Configuration.from_runnable_config(config)
 
     # For summarization, we don't need structured output, so always use regular mode
-    if configurable.llm_provider == "lmstudio":
-        llm = ChatLMStudio(
-            base_url=configurable.lmstudio_base_url,
-            model=configurable.local_llm,
-            temperature=0,
-        )
-    else:  # Default to Ollama
-        llm = ChatOllama(
-            base_url=configurable.ollama_base_url,
-            model=configurable.local_llm,
-            temperature=0,
-        )
+    llm = get_llm(configurable, force_tool_calling=True)
 
     result = llm.invoke(
         [
